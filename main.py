@@ -1,0 +1,84 @@
+import os
+from datetime import datetime, timezone
+from secrets import compare_digest
+
+from fastapi import FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+
+app = FastAPI()
+cliente = MongoClient(os.environ["MONGO_URI"], serverSelectionTimeoutMS=5000)
+base = cliente[os.environ["MONGO_DB"]]
+calificaciones = base["calificaciones_pasajeros"]
+clave_api = os.environ["WHEELS_API_KEY"]
+
+
+class Calificacion(BaseModel):
+    id_viaje: str = Field(min_length=1)
+    id_conductor: str = Field(min_length=1)
+    id_pasajero: str = Field(min_length=1)
+    calificacion: int = Field(strict=True, ge=1, le=5)
+    comentario: str | None = None
+
+
+def verificar_clave(clave_recibida: str):
+    if not compare_digest(clave_recibida.encode(), clave_api.encode()):
+        raise HTTPException(401, "Acceso no autorizado")
+
+
+@app.get("/salud")
+def comprobar_conexion(x_api_key: str = Header(default="")):
+    verificar_clave(x_api_key)
+    try:
+        calificaciones.find_one({}, {"_id": 1})
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo consultar MongoDB")
+    return {"mongo": "conectado"}
+
+
+@app.post("/calificaciones-pasajeros", status_code=201)
+def guardar_calificacion(
+    datos: Calificacion, x_api_key: str = Header(default="")
+):
+    verificar_clave(x_api_key)
+
+    documento = {
+        "id_viaje": datos.id_viaje,
+        "id_conductor": datos.id_conductor,
+        "id_pasajero": datos.id_pasajero,
+        "calificacion": datos.calificacion,
+        "fecha_creacion": datetime.now(timezone.utc),
+    }
+
+    comentario = (datos.comentario or "").strip()
+    if comentario:
+        documento["comentario"] = comentario
+
+    try:
+        calificaciones.insert_one(documento)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Ya calificaste a ese pasajero en este viaje")
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo guardar en MongoDB")
+
+    return {"mensaje": "Calificación guardada"}
+
+
+@app.get("/calificaciones-pasajeros/{id_pasajero}")
+def consultar_calificaciones(
+    id_pasajero: str, x_api_key: str = Header(default="")
+):
+    verificar_clave(x_api_key)
+
+    try:
+        documentos = list(
+            calificaciones.find(
+                {"id_pasajero": id_pasajero},
+                {"_id": 0, "calificacion": 1, "comentario": 1, "fecha_creacion": 1},
+            ).sort("fecha_creacion", -1)
+        )
+    except PyMongoError:
+        raise HTTPException(503, "No se pudieron consultar las calificaciones")
+
+    return {"calificaciones": documentos}
