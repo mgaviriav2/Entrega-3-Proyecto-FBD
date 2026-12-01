@@ -281,4 +281,67 @@ def tablero_conductor(
 
     return {"indicadores": indicadores, "evolucion": resultado["evolucion"]}
 
-    
+@app.get("/rfa2/pasajeros/{id_pasajero}/tablero")
+def tablero_pasajero(
+    id_pasajero: str,
+    desde: date,
+    hasta: date,
+    x_api_key: str = Header(default=""),
+):
+    verificar_clave(x_api_key)
+
+    if desde > hasta:
+        raise HTTPException(422, "La fecha inicial debe ser anterior o igual a la final")
+
+    inicio = datetime(desde.year, desde.month, desde.day, tzinfo=timezone.utc)
+    fin = datetime(hasta.year, hasta.month, hasta.day, tzinfo=timezone.utc)
+    fin += timedelta(days=1)
+
+    filtro = {
+        "$match": {
+            "id_pasajero": id_pasajero,
+            "fecha_creacion": {"$gte": inicio, "$lt": fin},
+        }
+    }
+
+    try:
+        escritas = next(
+            base["resenias"].aggregate([
+                filtro,
+                {
+                    "$group": {
+                        "_id": None,
+                        "resenias_escritas": {"$sum": 1},
+                        "promedio_otorgado": {"$avg": "$calificacion"},
+                        "resenias_con_respuesta": {
+                            "$sum": {
+                                "$cond": [
+                                    {"$ne": [{"$ifNull": ["$respuesta.texto", ""]}, ""]},
+                                    1,
+                                    0,
+                                ]
+                            }
+                        },
+                    }
+                },
+                {"$project": {"_id": 0}},
+            ]),
+            {
+                "resenias_escritas": 0,
+                "promedio_otorgado": None,
+                "resenias_con_respuesta": 0,
+            },
+        )
+
+        recibidas = next(
+            base["calificaciones_pasajeros"].aggregate([
+                filtro,
+                {"$group": {"_id": None, "promedio_recibido": {"$avg": "$calificacion"}}},
+                {"$project": {"_id": 0}},
+            ]),
+            {"promedio_recibido": None},
+        )
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo cargar el tablero del pasajero")
+
+    return {"indicadores": {**escritas, **recibidas}}
