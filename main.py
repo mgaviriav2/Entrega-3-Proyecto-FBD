@@ -130,10 +130,11 @@ def listar_resenias_recibidas(
 
     try:
         documentos = base["resenias"].find(
-            {"id_conductor": id_conductor, "estado": "PUBLICADA"},
+            {"id_conductor": id_conductor},
             {
                 "calificacion": 1,
                 "comentario": 1,
+                "estado": 1,
                 "fecha_creacion": 1,
                 "respuesta.texto": 1,
             },
@@ -143,6 +144,7 @@ def listar_resenias_recibidas(
             {
                 "id_resenia": str(resenia["_id"]),
                 "calificacion": resenia.get("calificacion"),
+                "estado": resenia.get("estado"),
                 "comentario": resenia.get("comentario"),
                 "fecha": resenia.get("fecha_creacion"),
                 "respuesta": (resenia.get("respuesta") or {}).get("texto"),
