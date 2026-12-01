@@ -120,3 +120,34 @@ def guardar_respuesta_oficial(
         raise HTTPException(404, "No se encontró la reseña publicada de este conductor")
 
     return {"mensaje": "Respuesta guardada"}
+
+@app.get("/rf7/conductores/{id_conductor}/resenias")
+def listar_resenias_recibidas(
+    id_conductor: str,
+    x_api_key: str = Header(default=""),
+):
+    verificar_clave(x_api_key)
+
+    try:
+        documentos = base["resenias"].find(
+            {"id_conductor": id_conductor, "estado": "PUBLICADA"},
+            {
+                "calificacion": 1,
+                "comentario": 1,
+                "fecha_creacion": 1,
+                "respuesta.texto": 1,
+            },
+        ).sort("fecha_creacion", -1)
+
+        return [
+            {
+                "id_resenia": str(resenia["_id"]),
+                "calificacion": resenia.get("calificacion"),
+                "comentario": resenia.get("comentario"),
+                "fecha": resenia.get("fecha_creacion"),
+                "respuesta": (resenia.get("respuesta") or {}).get("texto"),
+            }
+            for resenia in documentos
+        ]
+    except PyMongoError:
+        raise HTTPException(503, "No se pudieron cargar las reseñas")
