@@ -151,3 +151,33 @@ def listar_resenias_recibidas(
         ]
     except PyMongoError:
         raise HTTPException(503, "No se pudieron cargar las reseñas")
+
+@app.delete("/rf8/conductores/{id_conductor}/resenias/{id_resenia}")
+def retirar_resenia(
+    id_conductor: str,
+    id_resenia: str,
+    x_api_key: str = Header(default=""),
+):
+    verificar_clave(x_api_key)
+
+    if not ObjectId.is_valid(id_resenia):
+        raise HTTPException(422, "ID de reseña inválido")
+
+    try:
+        resultado = base["resenias"].update_one(
+            {
+                "_id": ObjectId(id_resenia),
+                "id_conductor": id_conductor,
+                "estado": "PUBLICADA",
+            },
+            {"$set": {"estado": "ELIMINADA"}},
+        )
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo retirar la reseña")
+
+    if resultado.matched_count == 0:
+        raise HTTPException(404, "No se encontró una reseña publicada de este conductor")
+
+    return {"mensaje": "Reseña retirada del perfil"}
+
+    
