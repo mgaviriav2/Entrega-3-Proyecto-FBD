@@ -172,7 +172,12 @@ def retirar_resenia(
                 "id_conductor": id_conductor,
                 "estado": "PUBLICADA",
             },
-            {"$set": {"estado": "ELIMINADA"}},
+            {
+    "$set": {
+        "estado": "ELIMINADA",
+        "fecha_eliminacion": datetime.now(timezone.utc),
+    }
+},
         )
     except PyMongoError:
         raise HTTPException(503, "No se pudo retirar la reseña")
