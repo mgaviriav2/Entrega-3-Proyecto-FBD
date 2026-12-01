@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from secrets import compare_digest
 from bson import ObjectId
 
@@ -186,5 +186,99 @@ def retirar_resenia(
         raise HTTPException(404, "No se encontró una reseña publicada de este conductor")
 
     return {"mensaje": "Reseña retirada del perfil"}
+
+@app.get("/rfa1/conductores/{id_conductor}/tablero")
+def tablero_conductor(
+    id_conductor: str,
+    desde: date,
+    hasta: date,
+    x_api_key: str = Header(default=""),
+):
+    verificar_clave(x_api_key)
+
+    if desde > hasta:
+        raise HTTPException(422, "La fecha inicial debe ser anterior o igual a la final")
+
+    inicio = datetime(desde.year, desde.month, desde.day, tzinfo=timezone.utc)
+    fin = datetime(hasta.year, hasta.month, hasta.day, tzinfo=timezone.utc)
+    fin += timedelta(days=1)
+
+    consulta = [
+        {
+            "$match": {
+                "id_conductor": id_conductor,
+                "fecha_creacion": {"$gte": inicio, "$lt": fin},
+            }
+        },
+        {
+            "$facet": {
+                "indicadores": [
+                    {
+                        "$group": {
+                            "_id": None,
+                            "recibidas": {"$sum": 1},
+                            "respondidas": {
+                                "$sum": {
+                                    "$cond": [
+                                        {"$ne": [{"$ifNull": ["$respuesta.texto", ""]}, ""]},
+                                        1,
+                                        0,
+                                    ]
+                                }
+                            },
+                            "eliminadas": {
+                                "$sum": {
+                                    "$cond": [{"$eq": ["$estado", "ELIMINADA"]}, 1, 0]
+                                }
+                            },
+                            "promedio": {
+                                "$avg": {
+                                    "$cond": [
+                                        {"$eq": ["$estado", "PUBLICADA"]},
+                                        "$calificacion",
+                                        None,
+                                    ]
+                                }
+                            },
+                        }
+                    },
+                    {"$project": {"_id": 0}},
+                ],
+                "evolucion": [
+                    {"$match": {"estado": "PUBLICADA"}},
+                    {
+                        "$group": {
+                            "_id": {
+                                "$dateToString": {
+                                    "format": "%Y-%m",
+                                    "date": "$fecha_creacion",
+                                }
+                            },
+                            "promedio": {"$avg": "$calificacion"},
+                        }
+                    },
+                    {"$sort": {"_id": 1}},
+                    {"$project": {"_id": 0, "mes": "$_id", "promedio": 1}},
+                ],
+            }
+        },
+    ]
+
+    try:
+        resultado = next(base["resenias"].aggregate(consulta))
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo cargar el tablero del conductor")
+
+    indicadores = next(
+        iter(resultado["indicadores"]),
+        {"recibidas": 0, "respondidas": 0, "eliminadas": 0, "promedio": None},
+    )
+
+    total = indicadores["recibidas"]
+    indicadores["porcentaje_respuesta"] = (
+        round(100 * indicadores["respondidas"] / total, 2) if total else 0
+    )
+
+    return {"indicadores": indicadores, "evolucion": resultado["evolucion"]}
 
     
