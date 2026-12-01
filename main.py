@@ -1,6 +1,7 @@
 import os
 from datetime import datetime, timezone
 from secrets import compare_digest
+from bson import ObjectId
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -82,3 +83,40 @@ def consultar_calificaciones(
         raise HTTPException(503, "No se pudieron consultar las calificaciones")
 
     return {"calificaciones": documentos}
+
+class RespuestaOficial(BaseModel):
+    id_conductor: str = Field(min_length=1)
+    texto: str
+
+
+@app.put("/rf7/resenias/{id_resenia}/respuesta")
+def guardar_respuesta_oficial(
+    id_resenia: str,
+    datos: RespuestaOficial,
+    x_api_key: str = Header(default=""),
+):
+    verificar_clave(x_api_key)
+
+    if not ObjectId.is_valid(id_resenia):
+        raise HTTPException(422, "ID de reseña inválido")
+
+    texto = datos.texto.strip()
+    if not texto:
+        raise HTTPException(422, "Escribe una respuesta")
+
+    try:
+        resultado = base["resenias"].update_one(
+            {
+                "_id": ObjectId(id_resenia),
+                "id_conductor": datos.id_conductor,
+                "estado": "PUBLICADA",
+            },
+            {"$set": {"respuesta.texto": texto}},
+        )
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo guardar la respuesta")
+
+    if resultado.matched_count == 0:
+        raise HTTPException(404, "No se encontró la reseña publicada de este conductor")
+
+    return {"mensaje": "Respuesta guardada"}
