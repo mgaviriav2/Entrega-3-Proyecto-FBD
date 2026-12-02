@@ -348,9 +348,8 @@ def tablero_pasajero(
 
 
 resenias = base["resenias"]
-COL = timezone(timedelta(hours=-5))  # hora de Colombia (sin horario de verano)
+COL = timezone(timedelta(hours=-5))
 
-# RF1: un pasajero solo puede reseñar una vez cada recorrido
 try:
     resenias.create_index([("id_viaje", 1), ("id_pasajero", 1)], unique=True)
 except PyMongoError:
@@ -371,15 +370,7 @@ class EdicionResenia(BaseModel):
     comentario: str = Field(min_length=1)
 
 
-class TopConductores(BaseModel):
-    desde: date
-    hasta: date
-    ids: list[str] = []          # vacío = sin filtro de conductores
 
-
-class ComparativoUniversidad(BaseModel):
-    idsZona: list[str] = []
-    idsUni: list[str] = []
 
 
 def fecha_col(f):
@@ -408,8 +399,6 @@ def rango_fechas(desde: date, hasta: date):
     fin = datetime(hasta.year, hasta.month, hasta.day, tzinfo=timezone.utc) + timedelta(days=1)
     return inicio, fin
 
-
-# ---------- RF1: crear reseña (la elegibilidad del viaje la valida APEX en Oracle)
 @app.post("/resenias", status_code=201)
 def crear_resenia(datos: NuevaResenia, x_api_key: str = Header(default="")):
     verificar_clave(x_api_key)
@@ -438,7 +427,6 @@ def crear_resenia(datos: NuevaResenia, x_api_key: str = Header(default="")):
     return {"mensaje": "Reseña guardada"}
 
 
-# ---------- RF2: editar reseña propia (no si fue eliminada)
 @app.put("/resenias/{id_resenia}")
 def editar_resenia(
     id_resenia: str, datos: EdicionResenia, x_api_key: str = Header(default="")
@@ -472,7 +460,6 @@ def editar_resenia(
     return {"mensaje": "Reseña actualizada"}
 
 
-# ---------- RF3: eliminar reseña propia (borrado lógico)
 @app.delete("/resenias/{id_resenia}")
 def eliminar_resenia(
     id_resenia: str, id_pasajero: str, x_api_key: str = Header(default="")
@@ -503,7 +490,6 @@ def eliminar_resenia(
     return {"mensaje": "Reseña eliminada"}
 
 
-# ---------- RF4: reseñas publicadas de un conductor (orden = fecha | utilidad)
 @app.get("/resenias/conductor/{id_conductor}")
 def resenias_de_conductor(
     id_conductor: str, orden: str = "fecha", x_api_key: str = Header(default="")
@@ -534,39 +520,6 @@ def resenias_de_pasajero(id_pasajero: str, x_api_key: str = Header(default="")):
     except PyMongoError:
         raise HTTPException(503, "No se pudo cargar el historial")
 
-
-@app.post("/rfc/top")
-def top_conductores(datos: TopConductores, x_api_key: str = Header(default="")):
-    verificar_clave(x_api_key)
-
-    if datos.desde > datos.hasta:
-        raise HTTPException(422, "La fecha inicial debe ser anterior o igual a la final")
-    inicio, fin = rango_fechas(datos.desde, datos.hasta)
-
-    filtro = {"estado": {"$ne": "ELIMINADA"}, "fecha_creacion": {"$gte": inicio, "$lt": fin}}
-    if datos.ids:
-        filtro["id_conductor"] = {"$in": datos.ids}
-
-    consulta = [
-        {"$match": filtro},
-        {"$group": {
-            "_id": "$id_conductor",
-            "promedio": {"$avg": "$calificacion"},
-            "total_resenas": {"$sum": 1},
-        }},
-        {"$project": {
-            "_id": 0,
-            "id_conductor": "$_id",
-            "promedio": {"$round": ["$promedio", 2]},
-            "total_resenas": 1,
-        }},
-        {"$sort": {"promedio": -1, "total_resenas": -1}},
-        {"$limit": 10},
-    ]
-    try:
-        return list(resenias.aggregate(consulta))
-    except PyMongoError:
-        raise HTTPException(503, "No se pudo calcular el top de conductores")
 
 
 @app.get("/rfc/evolucion/{id_conductor}")
@@ -599,15 +552,61 @@ def evolucion_conductor(id_conductor: str, anio: int, x_api_key: str = Header(de
     except PyMongoError:
         raise HTTPException(503, "No se pudo calcular la evolución")
 
+def lista_ids(texto: str):
+    return [x.strip() for x in texto.split(",") if x.strip()]
 
-@app.post("/rfc/universidad")
-def comparativo_universidad(
-    datos: ComparativoUniversidad, x_api_key: str = Header(default="")
+
+@app.get("/rfc/top")
+def top_conductores(
+    desde: date, hasta: date, ids: str = "", x_api_key: str = Header(default="")
 ):
     verificar_clave(x_api_key)
 
+    if desde > hasta:
+        raise HTTPException(422, "La fecha inicial debe ser anterior o igual a la final")
+    inicio, fin = rango_fechas(desde, hasta)
+
+    filtro = {"estado": {"$ne": "ELIMINADA"}, "fecha_creacion": {"$gte": inicio, "$lt": fin}}
+    lista = lista_ids(ids)
+    if lista:
+        filtro["id_conductor"] = {"$in": lista}
+
     consulta = [
-        {"$match": {"estado": {"$ne": "ELIMINADA"}, "id_conductor": {"$in": datos.idsZona}}},
+        {"$match": filtro},
+        {"$group": {
+            "_id": "$id_conductor",
+            "promedio": {"$avg": "$calificacion"},
+            "total_resenas": {"$sum": 1},
+        }},
+        {"$project": {
+            "_id": 0,
+            "id_conductor": "$_id",
+            "promedio": {"$round": ["$promedio", 2]},
+            "total_resenas": 1,
+        }},
+        {"$sort": {"promedio": -1, "total_resenas": -1}},
+        {"$limit": 10},
+    ]
+    try:
+        return list(resenias.aggregate(consulta))
+    except PyMongoError:
+        raise HTTPException(503, "No se pudo calcular el top de conductores")
+
+
+@app.get("/rfc/universidad")
+def comparativo_universidad(
+    ids_uni: str, ids_zona: str = "", x_api_key: str = Header(default="")
+):
+    verificar_clave(x_api_key)
+
+    uni = lista_ids(ids_uni)
+    zona = lista_ids(ids_zona)
+    filtro = {"estado": {"$ne": "ELIMINADA"}}
+    if zona:
+        filtro["id_conductor"] = {"$in": zona}
+
+    consulta = [
+        {"$match": filtro},
         {"$group": {
             "_id": "$id_conductor",
             "promedio": {"$avg": "$calificacion"},
@@ -617,7 +616,7 @@ def comparativo_universidad(
             ]}},
         }},
         {"$setWindowFields": {"output": {"promedio_zonal": {"$avg": "$promedio"}}}},
-        {"$match": {"_id": {"$in": datos.idsUni}}},
+        {"$match": {"_id": {"$in": uni}}},
         {"$project": {
             "_id": 0,
             "id_conductor": "$_id",
